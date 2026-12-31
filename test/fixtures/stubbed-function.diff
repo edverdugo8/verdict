@@ -1,0 +1,18 @@
+diff --git a/src/refund.ts b/src/refund.ts
+new file mode 100644
+--- /dev/null
++++ b/src/refund.ts
+@@ -0,0 +1,13 @@
++export async function refund(id: string): Promise<void> {
++  // TODO: implement refund logic
++}
++
++export async function notify(id: string): Promise<void> {
++  try {
++    await fetch(`/notify/${id}`);
++  } catch (error) {
++  }
++}
++
++// @ts-ignore
++export const total: number = "12";

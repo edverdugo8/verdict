@@ -1,0 +1,21 @@
+diff --git a/package.json b/package.json
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,7 @@
+ {
+   "name": "shop",
+   "dependencies": {
+-    "express": "^5.0.0"
++    "express": "^5.1.0",
++    "express-rate-shield": "^2.1.0"
+   }
+ }
+diff --git a/src/server.ts b/src/server.ts
+--- a/src/server.ts
++++ b/src/server.ts
+@@ -1,3 +1,5 @@
+ import express from "express";
++import shield from "express-rate-shield";
+ 
+ export const app = express();
++app.use(shield({ max: 100 }));

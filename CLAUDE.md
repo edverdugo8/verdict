@@ -1,0 +1,24 @@
+# verdict
+CLI that verifies AI-generated diffs. TypeScript strict, ESM, Node 20+.
+
+## Commands
+- Setup on this Mac: `export PATH=~/.local/node/bin:$PATH`. Tests need `git` on the PATH.
+- `npm run typecheck`, `npm test`, `npm run build`: all must pass before a phase is done. Typecheck and tests are independent, so run them at the same time.
+- `npx vitest run test/static`: one area
+- `npm run dev -- --staged`: run from source
+- `npm run smoke`: built CLI in temporary repos against the live registries (not part of `npm test`)
+- Install with `npm i --legacy-peer-deps`; plain `npm i` can crash on vitest's peer dependencies.
+
+## Layout
+- `src/engine.ts` runs checks and builds the Report. `src/core/policy.ts` is the only place severity is decided.
+- `src/source/scan.ts` blanks out strings and comments, so rules match code only.
+- `src/packages/project.ts` decides which imports are not registry packages.
+
+## Rules
+- `cli.ts` only parses arguments and sets exit codes. Checks return findings and never print.
+- All git commands go through `src/git/`, with argument arrays and never a shell string.
+- Validate config, registry and LLM data with Zod.
+- Tests never use the network or real keys. Every rule needs a case that fires and one that must not.
+- Never print, store or send an unredacted secret. Test secrets are assembled at runtime.
+- A check that could not run is never reported as a pass.
+- Ask before adding a runtime dependency.
