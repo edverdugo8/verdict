@@ -2,14 +2,17 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
-import { tempDir, tempRepo } from "./helpers.js";
+import { FAKE, tempDir, tempRepo } from "./helpers.js";
 
 const CLI = path.join(import.meta.dirname, "../src/cli.ts");
 const TSX = import.meta.resolve("tsx");
 
+/** No keys from the developer's shell, so nothing here can reach a real provider. */
+const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:ANTHROPIC|OPENAI|OLLAMA|VERDICT)_/.test(name)));
+
 function cli(cwd: string, ...args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, ["--import", TSX, CLI, ...args], { cwd });
+    const child = spawn(process.execPath, ["--import", TSX, CLI, ...args], { cwd, env });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (d) => (stdout += d));
@@ -46,5 +49,25 @@ describe.concurrent("cli", () => {
     const [help, out] = await Promise.all([cli(repo.root, "--help"), cli(path.join(repo.root, "sub"), "--format", "json", "--output", "r.json")]);
     expect([help.code, out.code, out.stdout]).toEqual([0, 0, ""]);
     expect(JSON.parse(fs.readFileSync(path.join(repo.root, "sub/r.json"), "utf8")).status).toBe("pass");
+  });
+
+  test("--dry-run prints the redacted prompt, needs no key and sends nothing", async () => {
+    const repo = tempRepo();
+    repo.write("a.ts", `export const k = "${FAKE.aws}";\n`);
+    const run = await cli(repo.root, "--spec", "Add a key", "--dry-run");
+    expect(run.code).toBe(0);
+    expect(run.stdout).toContain("1| Add a key");
+    expect(run.stdout).not.toContain(FAKE.aws);
+    expect(run.stderr).toContain("nothing was sent. Target: no provider configured");
+  });
+
+  test("a missing key does not hide other findings", async () => {
+    const repo = tempRepo();
+    repo.write("a.ts", "export const a = 1;\n");
+    const clean = await cli(repo.root, "--spec", "x");
+    expect([clean.code, clean.stdout.includes("ANTHROPIC_API_KEY")]).toEqual([2, true]);
+    repo.write("a.ts", "// TODO: implement\n");
+    const bad = await cli(repo.root, "--spec", "x");
+    expect([bad.code, bad.stdout.includes("a.ts:1")]).toEqual([1, true]);
   });
 });

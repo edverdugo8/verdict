@@ -16,6 +16,7 @@ export function formatPretty(report: Report): string {
   }
   for (const s of report.skipped) out.push(`NOTE  ${s.file} was not scanned: ${s.reason}`);
   for (const c of report.checks) if (c.status === "error") out.push(`ERROR ${c.name} check did not finish: ${c.detail ?? "unknown error"}`);
+  for (const c of report.checks) if (c.status === "ok" && c.detail) out.push(`NOTE  ${c.name}: ${c.detail}`);
   if (out.length > 0) out.push("");
   const { fail, warn, info } = report.summary;
   const files = `${report.filesChecked} ${report.filesChecked === 1 ? "file" : "files"} checked`;

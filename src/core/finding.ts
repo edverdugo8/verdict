@@ -27,6 +27,13 @@ export const RULES = {
   "sink-eval": { severity: "warn", title: "Dynamic code execution" },
   "sink-shell": { severity: "warn", title: "Shell command built from dynamic input" },
   "sink-html": { severity: "warn", title: "Unescaped HTML injection point" },
+  "spec-missing": { severity: "fail", title: "Requirement was not implemented" },
+  "spec-partial": { severity: "warn", title: "Requirement is only partly implemented" },
+  "spec-unverified": { severity: "info", title: "Requirement or claim that could not be checked against the diff" },
+  "spec-unclear": { severity: "warn", title: "No concrete requirements found in the spec" },
+  "spec-scope-creep": { severity: "warn", title: "Change that the spec did not ask for" },
+  "spec-risk": { severity: "warn", title: "Likely bug in the change" },
+  "spec-risk-unsure": { severity: "info", title: "Possible bug in the change" },
   "gate-modified": { severity: "warn", title: "Change touches verdict's own configuration" },
 } as const satisfies Record<string, RuleDef>;
 

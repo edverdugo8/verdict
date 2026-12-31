@@ -1,0 +1,14 @@
+{
+  "requirements": [
+    { "requirement": "Rate limit the login route", "spec_line": 1, "status": "implemented", "explanation": "Attempts are counted.", "file": "src/login.ts", "line": 6 },
+    { "requirement": "Allow 5 attempts per minute per IP", "spec_line": 3, "status": "partial", "explanation": "Counts per IP, but the count never resets after a minute.", "file": "src/login.ts", "line": 8 },
+    { "requirement": "Send a Retry-After header", "spec_line": 4, "status": "missing", "explanation": "Only the status is set.", "file": "b/src/login.ts", "line": 9 },
+    { "requirement": "Add a test", "spec_line": 5, "status": "missing", "explanation": "No test file was added.", "file": null, "line": null }
+  ],
+  "scope_creep": [{ "explanation": "The accent colour changed from blue to teal.", "file": "src/theme.ts", "line": 1 }],
+  "risks": [
+    { "explanation": "The map is never cleared, so memory grows with every new IP.", "confidence": "high", "file": "src/login.ts", "line": 400 },
+    { "explanation": "req.ip may be the proxy's address.", "confidence": "low", "file": "src/login.ts", "line": 6 },
+    { "explanation": "Session handling is broken.", "confidence": "high", "file": "src/session.ts", "line": 3 }
+  ]
+}

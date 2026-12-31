@@ -20,7 +20,7 @@ const KNOWN: { kind: string; pattern: RegExp }[] = [
   { kind: "PyPI token", pattern: /\bpypi-AgE[A-Za-z0-9_-]{50,}/g },
   { kind: "SendGrid API key", pattern: /\bSG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}/g },
   { kind: "Hugging Face token", pattern: /\bhf_[A-Za-z0-9]{34,}\b/g },
-  { kind: "private key", pattern: /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----(?:[A-Za-z0-9+/=\s\\]+?-----END (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----)?/g },
+  { kind: "private key", pattern: /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----(?:[A-Za-z0-9+/=\s\\]+?-----END (?:[A-Z]+ )*PRIVATE KEY(?: BLOCK)?-----|(?:\s*\n[ \t]*[A-Za-z0-9+/=]{16,}(?=\s|$))+)?/g },
 ];
 
 const SECRET_NAME = "[\\w.-]*(?:secret|token|passw(?:or)?d|pwd|api[_-]?key|access[_-]?key|private[_-]?key|credential|auth[_-]?key)[\\w-]*";
@@ -104,5 +104,7 @@ export function redact(text: string): string {
     out += `${text.slice(from, m.start)}[REDACTED ${m.kind}]${"\n".repeat(m.value.split("\n").length - 1)}`;
     from = m.end;
   }
-  return out + text.slice(from);
+  out += text.slice(from);
+  // The middle of a key file, when the BEGIN line is outside of the visible part.
+  return out.replace(/^([^\S\n]*)[A-Za-z0-9+/]{60,}={0,2}[^\S\n]*$/gm, "$1[REDACTED key material]");
 }

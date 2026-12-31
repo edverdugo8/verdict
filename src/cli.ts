@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import path from "node:path";
 import { Command, CommanderError, Option } from "commander";
-import { loadConfig } from "./core/config.js";
+import { type Config, loadConfig, PROVIDERS } from "./core/config.js";
 import { type CheckName, exitCode, VerdictError } from "./core/finding.js";
-import { runChecks } from "./engine.js";
+import { leftOut, runChecks } from "./engine.js";
 import { type DiffMode, GitRepo } from "./git/repo.js";
 import { CachedRegistry, defaultCacheDir } from "./packages/cache.js";
 import { HttpRegistryClient } from "./packages/registry.js";
-import { formatPretty } from "./report/pretty.js";
+import { formatPretty, printable } from "./report/pretty.js";
+import { buildPrompt } from "./spec/prompt.js";
+import { chooseProvider, createProvider } from "./spec/providers/select.js";
+import type { LlmProvider } from "./spec/providers/types.js";
 
 interface CheckOptions {
   packages?: true;
@@ -17,6 +21,9 @@ interface CheckOptions {
   staged?: true;
   unstaged?: true;
   base?: string;
+  provider?: string;
+  model?: string;
+  dryRun?: true;
   format: "pretty" | "json";
   output?: string;
   cache: boolean;
@@ -35,29 +42,74 @@ function readSpec(options: CheckOptions): string | undefined {
   return spec;
 }
 
-async function check(options: CheckOptions): Promise<void> {
-  const spec = readSpec(options);
-  const repo = await GitRepo.open(process.cwd());
-  const config = loadConfig(repo.root);
-  const mode: DiffMode = options.base !== undefined ? { kind: "base", ref: options.base } : options.staged ? { kind: "staged" } : options.unstaged ? { kind: "unstaged" } : { kind: "all" };
-  const picked: CheckName[] = [...(options.packages ? (["packages"] as const) : []), ...(options.static ? (["static"] as const) : [])];
-  const http = new HttpRegistryClient();
-  const report = await runChecks({
-    change: await repo.change(mode),
-    config,
-    checks: picked.length > 0 ? picked : ["packages", "static"],
-    registry: options.cache ? new CachedRegistry(http, defaultCacheDir()) : http,
-    ...(spec === undefined ? {} : { spec }),
-  });
-  const text = options.format === "json" ? `${JSON.stringify(report, null, 2)}\n` : formatPretty(report);
-  if (options.output === undefined) process.stdout.write(text);
+function write(text: string, output: string | undefined): void {
+  if (output === undefined) process.stdout.write(text);
   else {
     try {
-      fs.writeFileSync(options.output, text);
+      fs.writeFileSync(output, text);
     } catch (error) {
       throw new VerdictError(`Could not write the report: ${(error as Error).message}`);
     }
   }
+}
+
+/** The spec file's path inside the repo, for reports. */
+function specLabel(root: string, file: string | undefined): string | undefined {
+  if (file === undefined || !fs.existsSync(file)) return undefined;
+  const relative = path.relative(root, fs.realpathSync(file));
+  return relative.startsWith("..") || path.isAbsolute(relative) ? path.basename(file) : relative.split(path.sep).join("/");
+}
+
+/** A missing key must not hide what the free checks find, so it surfaces as an unfinished audit. */
+async function providerOrFailure(options: CheckOptions, config: Config): Promise<LlmProvider> {
+  try {
+    return await createProvider(chooseProvider(options, config, process.env), process.env);
+  } catch (error) {
+    if (!(error instanceof VerdictError)) throw error;
+    return { name: "anthropic", model: "", audit: () => Promise.reject(error) };
+  }
+}
+
+async function check(options: CheckOptions): Promise<void> {
+  const spec = readSpec(options);
+  if (options.dryRun && spec === undefined) throw new VerdictError("--dry-run shows the spec audit's prompt, so it needs --spec or --spec-file.");
+  const repo = await GitRepo.open(process.cwd());
+  const config = loadConfig(repo.root);
+  const mode: DiffMode = options.base !== undefined ? { kind: "base", ref: options.base } : options.staged ? { kind: "staged" } : options.unstaged ? { kind: "unstaged" } : { kind: "all" };
+  const picked: CheckName[] = [...(options.packages ? (["packages"] as const) : []), ...(options.static ? (["static"] as const) : [])];
+  const change = await repo.change(mode);
+
+  if (options.dryRun && spec !== undefined) {
+    let target = "no provider configured";
+    try {
+      const { name, model } = chooseProvider(options, config, process.env);
+      target = `${name}, ${model}`;
+    } catch (error) {
+      if (options.provider !== undefined) throw error;
+    }
+    const prompt = buildPrompt(spec, change.files, leftOut(config));
+    process.stderr.write(`Dry run: nothing was sent. Target: ${target}. Size: about ${prompt.estimatedTokens.toLocaleString("en-US")} tokens (limit ${config.spec.maxInputTokens.toLocaleString("en-US")}).\n`);
+    write(printable(`${prompt.system}\n\n${prompt.user}\n`), options.output);
+    return;
+  }
+
+  let audit: Parameters<typeof runChecks>[0]["audit"];
+  if (spec !== undefined) {
+    const specFile = specLabel(repo.root, options.specFile);
+    const provider = await providerOrFailure(options, config);
+    audit = { provider, ...(specFile === undefined ? {} : { specFile }) };
+    if (process.stderr.isTTY && provider.model !== "" && change.files.length > 0) process.stderr.write(`Comparing the change with the spec using ${provider.model}. This can take a minute or two.\n`);
+  }
+  const http = new HttpRegistryClient();
+  const report = await runChecks({
+    change,
+    config,
+    checks: [...(picked.length > 0 ? picked : (["packages", "static"] as const)), ...(audit ? (["spec"] as const) : [])],
+    registry: options.cache ? new CachedRegistry(http, defaultCacheDir()) : http,
+    ...(spec === undefined ? {} : { spec }),
+    ...(audit ? { audit } : {}),
+  });
+  write(options.format === "json" ? `${JSON.stringify(report, null, 2)}\n` : formatPretty(report), options.output);
   process.exitCode = exitCode(report);
 }
 
@@ -71,8 +123,11 @@ program
   .description("check the current change (default command)")
   .option("--packages", "run the package check")
   .option("--static", "run the static check")
-  .addOption(new Option("--spec <text>", "what was asked for; flags dependencies it does not mention").conflicts("specFile"))
+  .addOption(new Option("--spec <text>", "compare the change with what was asked for (uses an LLM)").conflicts("specFile"))
   .option("--spec-file <path>", "read the spec from a file")
+  .addOption(new Option("--provider <name>", "LLM provider for the spec audit").choices(PROVIDERS))
+  .option("--model <id>", "model for the spec audit")
+  .option("--dry-run", "print the prompt for the spec audit without sending it")
   .addOption(new Option("--staged", "check staged changes only").conflicts(["unstaged", "base"]))
   .addOption(new Option("--unstaged", "check unstaged changes only").conflicts("base"))
   .option("--base <ref>", "check everything since this branch left <ref>")

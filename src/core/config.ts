@@ -5,6 +5,10 @@ import { RULE_IDS, VerdictError } from "./finding.js";
 
 export const CONFIG_FILE = "verdict.config.json";
 
+export const PROVIDERS = ["anthropic", "openai", "ollama"] as const;
+export type ProviderName = (typeof PROVIDERS)[number];
+
+// API addresses are deliberately not configurable here: a repo must not be able to redirect your key.
 const ConfigSchema = z.strictObject({
   $schema: z.string().optional(),
   rules: z.partialRecord(z.enum(RULE_IDS), z.enum(["fail", "warn", "info", "off"])).default({}),
@@ -18,6 +22,14 @@ const ConfigSchema = z.strictObject({
       privateScopes: z.array(z.string().regex(/^@[^/]+$/, 'must look like "@scope"')).default([]),
       /** Package names to skip, e.g. private packages or bundler aliases. */
       ignore: z.array(z.string()).default([]),
+    })
+    .prefault({}),
+  spec: z
+    .strictObject({
+      provider: z.enum(PROVIDERS).optional(),
+      model: z.string().min(1).optional(),
+      /** The audit stops with an error above this size. It never trims the diff on its own. */
+      maxInputTokens: z.number().int().positive().default(100_000),
     })
     .prefault({}),
 });

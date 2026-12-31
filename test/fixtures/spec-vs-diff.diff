@@ -1,0 +1,23 @@
+diff --git a/src/login.ts b/src/login.ts
+--- a/src/login.ts
++++ b/src/login.ts
+@@ -1,5 +1,13 @@
+ import { app } from "./server.js";
+ 
++const attempts = new Map<string, number>();
++
+ app.post("/login", (req, res) => {
++  const count = (attempts.get(req.ip) ?? 0) + 1;
++  attempts.set(req.ip, count);
++  if (count > 5) {
++    res.status(429).end();
++    return;
++  }
+   res.send(login(req.body));
+ });
+diff --git a/src/theme.ts b/src/theme.ts
+--- a/src/theme.ts
++++ b/src/theme.ts
+@@ -1 +1 @@
+-export const accent = "blue";
++export const accent = "teal";
