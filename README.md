@@ -25,12 +25,17 @@ FAIL  2 failed in 2 changed files
 
 ## Install
 
-Needs Node 20.19 or newer, and git.
+Needs Node 20.19 or newer, and git. It is not on npm yet, so install it from source:
 
 ```
-npm install --save-dev verdict-gate
-npx verdict
+git clone https://github.com/edverdugo8/verdict.git
+cd verdict
+npm ci --legacy-peer-deps
+npm run build
+npm install --global .
 ```
+
+The npm package will be called `verdict-gate`. Until this page says it is published, do not install that name from npm.
 
 ## Use
 
@@ -59,7 +64,7 @@ It asks what you want, shows every change, and keeps your existing hooks and set
 
 - **`--pre-commit`** checks staged changes before each commit. No LLM.
 - **`--claude`** makes [Claude Code](https://code.claude.com) check its own work before it finishes, and sends it back when something fails, at most twice per prompt. If an API key is set, your prompts are the spec, which costs one LLM call per turn that changes code. Set `hook.audit` to `false` to keep only the free checks.
-- **`--github`** adds a workflow that reports on pull requests.
+- **`--github`** adds a workflow that reports on pull requests. It installs `verdict-gate` from npm, so it will not work until that is published.
 
 ## The spec audit
 

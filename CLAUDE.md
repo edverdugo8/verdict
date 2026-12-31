@@ -2,7 +2,7 @@
 CLI that verifies AI-generated diffs. TypeScript strict, ESM, Node 20+.
 
 ## Commands
-- Setup on this Mac: `export PATH=~/.local/node/bin:$PATH`. Tests need `git` on the PATH.
+- Tests need `node` and `git` on the PATH.
 - `npm run typecheck`, `npm test`, `npm run build`: all must pass before a phase is done. Typecheck and tests are independent, so run them at the same time.
 - `npx vitest run test/static`: one area
 - `npm run dev -- --staged`: run from source

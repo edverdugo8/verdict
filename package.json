@@ -4,6 +4,10 @@
   "description": "Verify AI-generated code before it is committed: hallucinated packages, leftover stubs, leaked secrets, dropped requirements",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/edverdugo8/verdict.git"
+  },
   "engines": {
     "node": ">=20.19"
   },
