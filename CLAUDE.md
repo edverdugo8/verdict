@@ -14,6 +14,8 @@ CLI that verifies AI-generated diffs. TypeScript strict, ESM, Node 20+.
 - `src/source/scan.ts` blanks out strings and comments, so rules match code only.
 - `src/packages/project.ts` decides which imports are not registry packages.
 - `src/spec/` is the LLM audit: `prompt.ts` redacts and numbers the diff, `providers/` only move text, `audit.ts` validates the answer and its locations.
+- `src/hooks/claude.ts` is the Claude Code adapter. Hooks must never exit 2, which Claude Code reads as "block"; they answer with JSON instead.
+- `src/init/plan.ts` works out file changes without making them. `applyChange` is the only writer.
 
 ## Rules
 - `cli.ts` only parses arguments and sets exit codes. Checks return findings and never print.

@@ -40,6 +40,9 @@ export const RULES = {
 export type RuleId = keyof typeof RULES;
 export const RULE_IDS = Object.keys(RULES) as [RuleId, ...RuleId[]];
 
+/** Stands in for a file when a finding is about a spec that is not a file in the repo. */
+export const NO_FILE = "(spec)";
+
 /** What a check returns. Severity is decided later, by policy. */
 export interface RawFinding {
   ruleId: RuleId;

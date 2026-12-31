@@ -1,6 +1,6 @@
 import path from "node:path/posix";
 import { z } from "zod";
-import type { RawFinding, RuleId } from "../core/finding.js";
+import { NO_FILE, type RawFinding, type RuleId } from "../core/finding.js";
 import type { DiffFile } from "../git/parse-diff.js";
 import { buildPrompt } from "./prompt.js";
 import type { LlmProvider } from "./providers/types.js";
@@ -61,7 +61,7 @@ const LABEL = { missing: "Missing", partial: "Partly done", cannot_tell: "Could 
 
 /** Converts the answer to findings, trusting none of its locations. */
 export function toFindings(audit: Audit, input: Pick<AuditInput, "files" | "spec" | "specFile">): RawFinding[] {
-  const specName = input.specFile ?? "(spec)";
+  const specName = input.specFile ?? NO_FILE;
   const specLines = input.spec.trimEnd().split("\n").length;
   const byPath = new Map(input.files.map((f) => [f.path, f]));
 

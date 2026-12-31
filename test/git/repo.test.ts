@@ -50,6 +50,13 @@ test("base mode compares with the merge base", async () => {
   await expect(changed(repo.root, { kind: "base", ref: "--output=x" })).rejects.toThrow("Unknown base");
 });
 
+test("file names are never read as patterns", async () => {
+  const repo = tempRepo({});
+  repo.write("[a].txt", "1\n");
+  repo.write(":(glob)x.txt", "2\n");
+  expect(await changed(repo.root, { kind: "all" })).toEqual(["added :(glob)x.txt", "added [a].txt"]);
+});
+
 test("a repo without commits", async () => {
   const repo = tempRepo(null);
   repo.write("a.txt", "a\n");

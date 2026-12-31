@@ -7,6 +7,11 @@ export interface ProviderChoice {
   model: string;
 }
 
+/** Nothing was configured, as opposed to configured wrongly. */
+export class NoProviderError extends VerdictError {
+  override name = "NoProviderError";
+}
+
 const DEFAULT_MODEL = { anthropic: "claude-opus-5-6", openai: "gpt-6.3-astra", ollama: null } as const;
 
 /** Flag, then VERDICT_* variables, then config, then whichever API key is set. */
@@ -17,7 +22,7 @@ export function chooseProvider(flags: { provider?: string; model?: string }, con
   }
   const name = (wanted as ProviderName | undefined) ?? config.spec.provider ?? (env.ANTHROPIC_API_KEY ? "anthropic" : env.OPENAI_API_KEY ? "openai" : undefined);
   if (!name) {
-    throw new VerdictError(
+    throw new NoProviderError(
       "The spec audit needs a model. Set ANTHROPIC_API_KEY or OPENAI_API_KEY, or use a local one: --provider ollama --model <name>.\nTo see what would be sent without sending it, add --dry-run.",
     );
   }

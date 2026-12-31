@@ -26,6 +26,7 @@ requirements: every distinct thing the specification asks for, including constra
 - missing: nothing in the diff does it, or it is only mentioned in a comment or a stub.
 - cannot_tell: it could already be satisfied by code outside of the diff, or it cannot be judged from code.
 If a later part of the specification contradicts an earlier part, the later part wins.
+The specification may be a conversation, marked [Message 1], [Message 2] and so on. Then only requests to change the code are requirements. Leave out questions, greetings, and instructions about how to work or reply.
 
 scope_creep: changes the specification neither asks for nor needs, such as unrelated refactors, reformatted files, extra features or extra dependencies. Work that a requirement clearly implies is not scope creep: imports, types, small helpers, and tests for the new code. Report each unrelated change once, not once per line.
 

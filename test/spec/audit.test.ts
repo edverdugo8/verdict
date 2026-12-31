@@ -99,7 +99,7 @@ describe("prompt", () => {
   const added = (file: string, lines: string[]) => parseDiff(`diff --git a/${file} b/${file}\nnew file mode 100644\n--- /dev/null\n+++ b/${file}\n@@ -0,0 +1,${lines.length} @@\n${lines.map((l) => `+${l}`).join("\n")}\n`);
 
   test("secrets never reach the prompt, from the diff or the spec", () => {
-    const body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj";
+    const body = Buffer.from("not a real key, only shaped like one for this test").toString("base64");
     const key = [`-----BEGIN ${"PRIVATE"} KEY-----`, body, body];
     const files = [
       ...added("a.ts", [`const k = "${FAKE.aws}";`, `password = "${FAKE.random}"`, "const ok = 1;"]),

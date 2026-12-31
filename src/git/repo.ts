@@ -11,7 +11,9 @@ export type DiffMode =
   | { kind: "staged" }
   | { kind: "unstaged" }
   /** Everything since this branch left `ref`, including uncommitted work. */
-  | { kind: "base"; ref: string };
+  | { kind: "base"; ref: string }
+  /** Everything that differs from an earlier `snapshotTree`, committed or not. */
+  | { kind: "tree"; tree: string };
 
 /** The files on both sides of a change. */
 export interface Snapshot {
@@ -35,7 +37,7 @@ function run(cwd: string, args: string[], options: { env?: NodeJS.ProcessEnv; in
   return new Promise((resolve, reject) => {
     const child = execFile(
       "git",
-      ["--literal-pathspecs", ...args],
+      args,
       { cwd, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0", ...options.env }, maxBuffer: 256 * 1024 * 1024 },
       (error, stdout, stderr) => {
         if (!error) return resolve(stdout);
@@ -56,6 +58,48 @@ export class GitRepo {
   static async open(cwd: string): Promise<GitRepo> {
     if (!fs.existsSync(cwd)) throw new VerdictError(`Folder not found: ${cwd}`);
     return new GitRepo((await run(cwd, ["rev-parse", "--show-toplevel"])).replace(/\r?\n$/, ""));
+  }
+
+  /** Like `open`, but null when the folder is not in a git repo. */
+  static async find(cwd: string): Promise<GitRepo | null> {
+    try {
+      return await GitRepo.open(cwd);
+    } catch (error) {
+      if (/not a git repository|must be run in a work tree/.test((error as Error).message)) return null;
+      throw error;
+    }
+  }
+
+  /** Absolute path of something inside the git folder. Follows worktrees and core.hooksPath. */
+  async gitPath(name: string): Promise<string> {
+    return path.resolve(this.root, (await run(this.root, ["rev-parse", "--git-path", name])).replace(/\r?\n$/, ""));
+  }
+
+  /** The git folder shared by all worktrees. */
+  async commonDir(): Promise<string> {
+    return path.resolve(this.root, (await run(this.root, ["rev-parse", "--git-common-dir"])).replace(/\r?\n$/, ""));
+  }
+
+  async isIgnored(file: string): Promise<boolean> {
+    return run(this.root, ["check-ignore", "--quiet", "--no-index", file]).then(
+      () => true,
+      () => false,
+    );
+  }
+
+  async hasObject(id: string): Promise<boolean> {
+    return run(this.root, ["cat-file", "-e", id]).then(
+      () => true,
+      () => false,
+    );
+  }
+
+  /** Records the working folder, new files included, as a git tree. Changes neither the index nor any branch. */
+  async snapshotTree(): Promise<string> {
+    return this.withIndexCopy(async (env) => {
+      await run(this.root, ["add", "--all"], { env });
+      return (await run(this.root, ["write-tree"], { env })).trim();
+    });
   }
 
   async change(mode: DiffMode): Promise<Change> {
@@ -82,6 +126,7 @@ export class GitRepo {
   /** The old side as a commit or tree. Empty string means "the index". */
   private async baseOf(mode: DiffMode): Promise<string> {
     if (mode.kind === "unstaged") return "";
+    if (mode.kind === "tree") return mode.tree;
     const head = await this.resolve("HEAD");
     if (mode.kind !== "base") return head ?? this.emptyTree();
     const target = await this.resolve(mode.ref);
@@ -99,17 +144,22 @@ export class GitRepo {
   private async withUntracked<T>(fn: (env: NodeJS.ProcessEnv) => Promise<T>): Promise<T> {
     const untracked = await run(this.root, ["ls-files", "--others", "--exclude-standard", "-z"]);
     if (untracked === "") return fn({});
+    // Nested repositories are listed with a trailing slash; they are not part of this change.
+    const input = untracked.split("\0").filter((f) => f !== "" && !f.endsWith("/")).join("\0");
+    if (input === "") return fn({});
+    return this.withIndexCopy(async (env) => {
+      await run(this.root, ["--literal-pathspecs", "add", "--intent-to-add", "--pathspec-from-file=-", "--pathspec-file-nul"], { env, input });
+      return fn(env);
+    });
+  }
+
+  private async withIndexCopy<T>(fn: (env: NodeJS.ProcessEnv) => Promise<T>): Promise<T> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "verdict-index-"));
     try {
-      const index = path.resolve(this.root, (await run(this.root, ["rev-parse", "--git-path", "index"])).trim());
+      const index = await this.gitPath("index");
       const copy = path.join(dir, "index");
       if (fs.existsSync(index)) fs.copyFileSync(index, copy);
-      const env = { GIT_INDEX_FILE: copy };
-      // Nested repositories are listed with a trailing slash; they are not part of this change.
-      const input = untracked.split("\0").filter((f) => f !== "" && !f.endsWith("/")).join("\0");
-      if (input === "") return await fn({});
-      await run(this.root, ["add", "--intent-to-add", "--pathspec-from-file=-", "--pathspec-file-nul"], { env, input });
-      return await fn(env);
+      return await fn({ GIT_INDEX_FILE: copy });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

@@ -10,9 +10,11 @@ const TSX = import.meta.resolve("tsx");
 /** No keys from the developer's shell, so nothing here can reach a real provider. */
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:ANTHROPIC|OPENAI|OLLAMA|VERDICT)_/.test(name)));
 
-function cli(cwd: string, ...args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
+const cli = (cwd: string, ...args: string[]) => cliWithInput("", cwd, ...args);
+function cliWithInput(input: string, cwd: string, ...args: string[]): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, ["--import", TSX, CLI, ...args], { cwd, env });
+    child.stdin.end(input);
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (d) => (stdout += d));
@@ -27,12 +29,12 @@ describe.concurrent("cli", () => {
     const repo = tempRepo();
     repo.write("a.ts", "export const a = 1;\n");
     const [clean, json] = await Promise.all([cli(repo.root), cli(repo.root, "check", "--static", "--format", "json")]);
-    expect([clean.code, clean.stdout]).toEqual([0, "PASS  0 failed, 0 warnings, 0 info · 1 file checked\n"]);
+    expect([clean.code, clean.stdout]).toEqual([0, "PASS  no problems in 1 changed file\n"]);
     expect(JSON.parse(json.stdout)).toMatchObject({ schemaVersion: 1, status: "pass", checks: [{ name: "static", status: "ok" }] });
     repo.write("a.ts", "// TODO: implement this\n");
     const failed = await cli(repo.root);
     expect(failed.code).toBe(1);
-    expect(failed.stdout).toContain("a.ts:1");
+    expect(failed.stdout).toMatch(/^a\.ts\n {2}1 {2}fail {2}Unfinished code/);
   });
 
   test("2 for usage, config and environment errors", async () => {
@@ -68,6 +70,30 @@ describe.concurrent("cli", () => {
     expect([clean.code, clean.stdout.includes("ANTHROPIC_API_KEY")]).toEqual([2, true]);
     repo.write("a.ts", "// TODO: implement\n");
     const bad = await cli(repo.root, "--spec", "x");
-    expect([bad.code, bad.stdout.includes("a.ts:1")]).toEqual([1, true]);
+    expect([bad.code, bad.stdout.includes("stub-not-implemented")]).toEqual([1, true]);
+  });
+
+  test("--format sarif, with the readable report on stderr", async () => {
+    const repo = tempRepo();
+    repo.write("a.ts", "// TODO: implement\n");
+    const run = await cli(repo.root, "--format", "sarif", "--output", "out.sarif");
+    expect([run.code, run.stdout]).toEqual([1, ""]);
+    expect(run.stderr).toContain("FAIL  1 failed");
+    expect(JSON.parse(fs.readFileSync(path.join(repo.root, "out.sarif"), "utf8")).runs[0].results).toHaveLength(1);
+  });
+
+  test("init needs to be told what to do when nobody can answer", async () => {
+    const repo = tempRepo();
+    const runs = await Promise.all([cli(repo.root, "init"), cli(repo.root, "init", "--github"), cli(repo.root, "init", "--github", "--print")]);
+    expect(runs.map((r) => r.code)).toEqual([2, 2, 0]);
+    expect(fs.existsSync(path.join(repo.root, ".github"))).toBe(false);
+  });
+
+  test("hooks never exit 2, because Claude Code would take that as a block", async () => {
+    const repo = tempRepo({ "verdict.config.json": "{ broken" });
+    repo.write("a.ts", "x");
+    const payload = JSON.stringify({ session_id: "s", cwd: repo.root });
+    const runs = await Promise.all([cliWithInput("not json", repo.root, "hook", "claude-stop"), cliWithInput(payload, repo.root, "hook", "claude-stop"), cliWithInput("", repo.root, "hook", "nope")]);
+    expect(runs.map((r) => [r.code, r.stdout])).toEqual([[1, ""], [1, ""], [1, ""]]);
   });
 });

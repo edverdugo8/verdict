@@ -32,6 +32,15 @@ const ConfigSchema = z.strictObject({
       maxInputTokens: z.number().int().positive().default(100_000),
     })
     .prefault({}),
+  /** Behaviour of the Claude Code Stop hook. */
+  hook: z
+    .strictObject({
+      /** Compare each turn's changes with your prompts. Costs one LLM call per turn that changes code. */
+      audit: z.boolean().default(true),
+      /** How often Claude may be sent back per prompt before it is allowed to stop. */
+      maxBlocks: z.number().int().min(0).max(5).default(2),
+    })
+    .prefault({}),
 });
 
 export type Config = z.infer<typeof ConfigSchema>;

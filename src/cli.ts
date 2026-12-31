@@ -1,17 +1,21 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import { Command, CommanderError, Option } from "commander";
+import { Argument, Command, CommanderError, Option } from "commander";
 import { type Config, loadConfig, PROVIDERS } from "./core/config.js";
 import { type CheckName, exitCode, VerdictError } from "./core/finding.js";
 import { leftOut, runChecks } from "./engine.js";
 import { type DiffMode, GitRepo } from "./git/repo.js";
 import { CachedRegistry, defaultCacheDir } from "./packages/cache.js";
 import { HttpRegistryClient } from "./packages/registry.js";
-import { formatPretty, printable } from "./report/pretty.js";
+import { onPrompt, onStop, providerFromEnv } from "./hooks/claude.js";
+import { type InitOptions, runInit } from "./init/run.js";
+import { formatPretty, printable, useColor } from "./report/pretty.js";
+import { formatSarif } from "./report/sarif.js";
 import { buildPrompt } from "./spec/prompt.js";
 import { chooseProvider, createProvider } from "./spec/providers/select.js";
 import type { LlmProvider } from "./spec/providers/types.js";
+import { VERSION } from "./version.js";
 
 interface CheckOptions {
   packages?: true;
@@ -24,7 +28,7 @@ interface CheckOptions {
   provider?: string;
   model?: string;
   dryRun?: true;
-  format: "pretty" | "json";
+  format: "pretty" | "json" | "sarif";
   output?: string;
   cache: boolean;
 }
@@ -53,11 +57,11 @@ function write(text: string, output: string | undefined): void {
   }
 }
 
-/** The spec file's path inside the repo, for reports. */
+/** The spec file's path inside the repo, or undefined when it lies outside. */
 function specLabel(root: string, file: string | undefined): string | undefined {
   if (file === undefined || !fs.existsSync(file)) return undefined;
   const relative = path.relative(root, fs.realpathSync(file));
-  return relative.startsWith("..") || path.isAbsolute(relative) ? path.basename(file) : relative.split(path.sep).join("/");
+  return relative.startsWith("..") || path.isAbsolute(relative) ? undefined : relative.split(path.sep).join("/");
 }
 
 /** A missing key must not hide what the free checks find, so it surfaces as an unfinished audit. */
@@ -109,13 +113,35 @@ async function check(options: CheckOptions): Promise<void> {
     ...(spec === undefined ? {} : { spec }),
     ...(audit ? { audit } : {}),
   });
-  write(options.format === "json" ? `${JSON.stringify(report, null, 2)}\n` : formatPretty(report), options.output);
+  const pretty = (stream: NodeJS.WriteStream) => formatPretty(report, { color: useColor(stream, process.env), ...(stream.columns ? { width: stream.columns } : {}) });
+  if (options.format === "json") write(`${JSON.stringify(report, null, 2)}\n`, options.output);
+  else if (options.format === "sarif") write(formatSarif(report, change.files[0]?.path), options.output);
+  else write(options.output === undefined ? pretty(process.stdout) : formatPretty(report), options.output);
+  // The file is for a machine; whoever reads the log still wants to know what happened.
+  if (options.output !== undefined) process.stderr.write(pretty(process.stderr));
   process.exitCode = exitCode(report);
+}
+
+/** Hooks answer on stdout. Any problem exits 1: Claude Code would treat 2 as "block". */
+async function hook(event: string): Promise<void> {
+  try {
+    const chunks: Buffer[] = [];
+    for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+    const input: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (event === "claude-prompt") await onPrompt(input);
+    else {
+      const output = await onStop(input, { registry: new CachedRegistry(new HttpRegistryClient(), defaultCacheDir()), provider: providerFromEnv });
+      if (output) process.stdout.write(`${JSON.stringify(output)}\n`);
+    }
+  } catch (error) {
+    process.stderr.write(`verdict hook failed: ${(error as Error).message}\n`);
+    process.exitCode = 1;
+  }
 }
 
 const program = new Command("verdict")
   .description("Verify AI-generated code before it is committed")
-  .version("0.1.0")
+  .version(VERSION)
   .exitOverride();
 
 program
@@ -131,15 +157,30 @@ program
   .addOption(new Option("--staged", "check staged changes only").conflicts(["unstaged", "base"]))
   .addOption(new Option("--unstaged", "check unstaged changes only").conflicts("base"))
   .option("--base <ref>", "check everything since this branch left <ref>")
-  .addOption(new Option("--format <format>", "output format").choices(["pretty", "json"]).default("pretty"))
+  .addOption(new Option("--format <format>", "output format").choices(["pretty", "json", "sarif"]).default("pretty"))
   .option("--output <file>", "write the report to a file")
   .option("--no-cache", "ignore cached registry answers")
   .action(check);
 
+program
+  .command("init")
+  .description("set up the git hook, the Claude Code hooks and the GitHub workflow")
+  .option("--pre-commit", "check staged changes before each commit")
+  .option("--claude", "make Claude Code verify its own changes before it finishes")
+  .option("--github", "add a GitHub Actions workflow for pull requests")
+  .option("--print", "show the changes without making them")
+  .option("--yes", "do not ask for confirmation")
+  .action((options: InitOptions) => runInit(options, process.argv[1] ?? ""));
+
+program
+  .command("hook", { hidden: true })
+  .addArgument(new Argument("<event>").choices(["claude-prompt", "claude-stop"]))
+  .action(hook);
+
 try {
   await program.parseAsync();
 } catch (error) {
-  if (error instanceof CommanderError) process.exitCode = error.exitCode === 0 ? 0 : 2;
+  if (error instanceof CommanderError) process.exitCode = error.exitCode === 0 ? 0 : process.argv[2] === "hook" ? 1 : 2;
   else {
     process.stderr.write(`verdict: ${error instanceof VerdictError ? error.message : ((error as Error).stack ?? String(error))}\n`);
     process.exitCode = 2;
